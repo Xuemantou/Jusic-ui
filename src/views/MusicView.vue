@@ -391,7 +391,7 @@
               @open-search="openSearch = true"
               @open-song-list="openSongList = true"
               @open-user-search="openUserSearch = true"
-              @open-bili="openBili = true"
+              @open-bili="openHouseAdmin = true"
             />
           </section>
         </div>
@@ -459,8 +459,6 @@
       <HouseAdminDialog v-model="openHouseAdmin" />
       <!-- 分享弹窗 -->
       <ShareDialog v-model="openShare" />
-      <!-- B站直播弹幕点歌 -->
-      <BiliLive v-model="openBili" :playing-id="music.id" />
 
       <!-- 我的收藏弹窗 -->
       <v-dialog v-model="openFavorite" max-width="600">
@@ -558,7 +556,7 @@ import HouseAdminDialog from '@/components/HouseAdminDialog.vue'
 import UserProfileDialog from '@/components/UserProfileDialog.vue'
 import AppDownloadDialog from '@/components/AppDownloadDialog.vue'
 import ShareDialog from '@/components/ShareDialog.vue'
-import BiliLive from '@/components/BiliLive.vue'
+import { useBiliLive } from '@/composables/useBiliLive'
 import { useSocket } from '@/composables/useSocket'
 import http from '@/utils/http'
 import { usePlayerStore } from '@/stores/player'
@@ -606,7 +604,6 @@ const openHouseAdmin = ref(false)
 const openProfile = ref(false)
 /** 「下载 APP」占位弹窗（APP 尚未开发，先给个说明页） */
 const openDownload = ref(false)
-const openBili = ref(false)
 const houseSearch = ref('')
 const houseHide = ref(false)
 const albumRotate = ref(false)
@@ -982,9 +979,18 @@ function getUrlKey(name: string): string {
   return r ? r[2] : ''
 }
 
+// 换歌时清空弹幕投票记录（同一首歌里同一个观众只投一次）
+watch(
+  () => music.value.id,
+  () => useBiliLive().onSongChanged(),
+)
+
 onMounted(() => {
   // 首屏就按本地偏好对齐音量（否则 audio 默认 100%，与滑块显示不一致）
   applyVolume()
+
+  // 房间配置了「打开房间时自动连接」就在这里恢复；抢到租约的那个窗口才会真连
+  void useBiliLive().autoConnectIfNeeded()
 
   // 解决部分移动端不能自动播放（只影响首曲，切歌后的播放由 watch 负责）
   document.addEventListener(

@@ -149,6 +149,10 @@
           </div>
 
           <v-divider class="my-5" />
+          <!-- 弹幕点歌：连接 B 站直播间，配置存房间（后端写接口按管理员密码校验） -->
+          <BiliLive :admin-pwd="adminPwd" />
+
+          <v-divider class="my-5" />
           <p class="text-subtitle-2 text-error mb-2">危险操作</p>
           <v-btn
             color="error"
@@ -192,6 +196,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import SongListDialog from '@/components/SongListDialog.vue'
+import BiliLive from '@/components/BiliLive.vue'
 import { useHouseStore } from '@/stores/house'
 import { useSocketStore } from '@/stores/socket'
 import { useSocket } from '@/composables/useSocket'
@@ -220,6 +225,8 @@ const toast = useToast()
 const authed = computed(() => socketStore.isRoot || socketStore.isAdmin)
 
 const pwdInput = ref('')
+/** 已通过的管理员密码：保存弹幕点歌配置时要用（后端写接口按它校验，站点没有用户身份） */
+const adminPwd = ref('')
 const newAdminPwd = ref('')
 const playlistId = ref('')
 const playlistSource = ref('wy')
@@ -286,6 +293,8 @@ function verify(cached?: string) {
   }
   // 结果由 AUTH_ADMIN 消息返回，成功后 socketStore.isAdmin 变 true，上面的 watch 会自动载入
   send('/auth/admin', { password: pwd, sendTime: Date.now() })
+  // 留下来给弹幕点歌的配置保存用（pwdInput 会被清空）
+  adminPwd.value = pwd
   pwdInput.value = ''
 }
 
