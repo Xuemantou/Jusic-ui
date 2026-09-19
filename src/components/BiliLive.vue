@@ -11,15 +11,6 @@
 
       <v-card-text>
         <v-text-field v-model="roomId" label="请输入B站直播间房间号或链接" variant="outlined" density="compact" hide-details />
-        <v-text-field
-          v-model.number="switchLimit"
-          label="超过多少人投票切歌"
-          type="number"
-          variant="outlined"
-          density="compact"
-          hide-details
-          class="mt-3"
-        />
         <v-btn :color="connected ? 'error' : 'primary'" block class="mt-4" @click="connected ? disconnectBiliBili() : connectBiliBili()">
           {{ connected ? '断开连接' : '连接直播间' }}
         </v-btn>
@@ -70,7 +61,7 @@ const roomId = ref('')
 const connected = ref(false)
 const danmakuCount = ref(0)
 const lastDanmaku = ref('')
-const switchLimit = ref(3)
+/** 已经投过票的观众 uid：同一个人重复刷「切歌」不重复投票（是否切歌由后端按投票率判定） */
 const switchUsers = ref<Record<number, string>>({})
 let socket: WebSocket | null = null
 let timer: ReturnType<typeof setInterval> | null = null
@@ -344,8 +335,12 @@ function onMessageReply(data: any) {
           sendTime: Date.now(),
         })
       } else if (command?.type === 'skip') {
-        switchUsers.value[data.info[2][0]] = data.info[2][1]
-        if (Object.keys(switchUsers.value).length > switchLimit.value) {
+        // 每一票都要发给后端：切不切由后端定（管理员直接切，其余按投票率计票）。
+        // 原来「攒够 switchLimit 个不同观众才发一次」既漏掉了前面的票，
+        // 也让主播自己发「切歌」永远没反应。
+        const uid = data.info[2][0]
+        if (!switchUsers.value[uid]) {
+          switchUsers.value[uid] = data.info[2][1]
           send('/music/skip/vote')
         }
       }
