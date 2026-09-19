@@ -3,7 +3,7 @@ import { Stomp, type CompatClient } from '@stomp/stompjs'
 import { baseUrl } from '@/config/environment'
 import { MessageType, SUCCESS_CODE, type MessageResponse } from '@/types/message'
 import { isKnownMessageType, parseMessageContent, parseMessageType } from '@/utils/messageUtils'
-import { parseContent, parseInstruction } from '@/utils/sendUtils'
+import { parseContent, parseInstruction, stripInvisible } from '@/utils/sendUtils'
 import { parseLyric } from '@/utils/musicUtils'
 import { useSocketStore } from '@/stores/socket'
 import { usePlayerStore } from '@/stores/player'
@@ -420,6 +420,12 @@ export function useSocket() {
         break
       default:
         if (chatMessage && chatMessage.length > 0) {
+          // 看着像点歌却没被识别成指令（少了空格、混入不可见字符）时给个提示：
+          // 否则消息会当普通聊天发出去，用户以为点了歌，队列里其实什么都没有
+          if (stripInvisible(chatMessage).trim().startsWith('点歌')) {
+            toast.info('点歌要用「点歌 歌名」的格式（点歌与歌名之间留一个空格）')
+            break
+          }
           send('/chat', { content: chatMessage, sendTime: Date.now() })
         }
         break

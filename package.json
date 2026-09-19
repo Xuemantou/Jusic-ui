@@ -8,7 +8,8 @@
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "verify:theme": "esbuild scripts/verify-theme.ts --bundle --format=esm --platform=node --outfile=node_modules/.cache/theme-check.mjs --log-level=error && node node_modules/.cache/theme-check.mjs",
-    "verify:icons": "node scripts/verify-icons.mjs"
+    "verify:icons": "node scripts/verify-icons.mjs",
+    "verify:bililive": "esbuild scripts/verify-bililive.ts --bundle --format=esm --platform=node --outfile=node_modules/.cache/bililive-check.mjs --log-level=error && node node_modules/.cache/bililive-check.mjs"
   },
   "dependencies": {
     "@material/material-color-utilities": "^0.4.0",
