@@ -40,3 +40,26 @@ export interface ChatMessage {
   sessionId?: string
   sendTime?: number
 }
+
+/** 默认歌单的一个同步源 */
+export interface DefaultPlaylistSource {
+  /** 形如 wy:歌单id / qq:歌单id */
+  source: string
+  /** 上次成功同步到的曲目数 */
+  count: number
+}
+
+/** 默认歌单同步信息（管理面板展示；由 DEFAULT_PLAYLIST_INFO 消息更新） */
+export interface DefaultPlaylistInfo {
+  /** 当前默认歌单曲目数 */
+  size: number
+  sources: DefaultPlaylistSource[]
+  /** 手动添加的单曲数（不参与同步） */
+  manualCount: number
+  /** 本轮还剩多少首没播（null 表示还没开始新的一轮） */
+  cycleRemaining: number | null
+  /** 上次同步时间（毫秒时间戳） */
+  lastSync: number | null
+  /** 上次同步的错误信息，空串表示成功 */
+  lastError: string
+}

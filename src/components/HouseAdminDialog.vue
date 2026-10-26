@@ -100,10 +100,49 @@
 
           <v-divider class="my-5" />
           <p class="text-subtitle-2 on-surface-variant mb-1">默认点歌歌单</p>
-          <p class="text-body-2 on-surface-variant mb-3">
-            点歌列表没有下一首时，会从这个歌单里选歌推送。当前
-            <strong>{{ defaultPlaylistSize }}</strong> 首。
+          <p class="text-body-2 on-surface-variant mb-2">
+            点歌列表没有下一首时，会从这里选歌推送（一轮之内每首只播一次）。当前
+            <strong>{{ playlistInfo?.size ?? defaultPlaylistSize }}</strong> 首<template
+              v-if="playlistInfo?.cycleRemaining !== null && playlistInfo?.cycleRemaining !== undefined"
+            >，本轮还剩 <strong>{{ playlistInfo.cycleRemaining }}</strong> 首</template>。
           </p>
+
+          <!-- 同步源：定时按这些歌单刷新房间歌单，增删都会跟随 -->
+          <div v-if="playlistInfo && playlistInfo.sources.length" class="mb-2">
+            <div
+              v-for="item in playlistInfo.sources"
+              :key="item.source"
+              class="d-flex align-center ga-2 py-1"
+            >
+              <v-icon size="16" color="primary">mdi-sync</v-icon>
+              <span class="text-body-2">{{ sourceLabel(item.source) }}</span>
+              <span class="text-caption on-surface-variant">{{ item.count }} 首</span>
+              <v-spacer />
+              <v-btn
+                icon
+                size="x-small"
+                variant="text"
+                color="error"
+                title="取消同步并把该歌单的歌移出房间"
+                @click="removeSource(item.source)"
+              >
+                <v-icon>mdi-link-off</v-icon>
+              </v-btn>
+            </div>
+            <p v-if="playlistInfo.manualCount" class="text-caption on-surface-variant mt-1">
+              另有 {{ playlistInfo.manualCount }} 首手动单曲（不参与同步）
+            </p>
+          </div>
+          <p v-else class="text-caption on-surface-variant mb-2">
+            还没有配置同步源。添加歌单后会自动按周期同步，歌单增删都会跟着变。
+          </p>
+          <p class="text-caption on-surface-variant mb-3">
+            上次同步：{{ formatSyncTime(playlistInfo?.lastSync) }}
+            <span v-if="playlistInfo?.lastError" class="text-error">
+              （{{ playlistInfo.lastError }}）
+            </span>
+          </p>
+
           <div class="d-flex align-center flex-wrap ga-2 mb-3">
             <v-btn
               color="primary"
@@ -113,8 +152,16 @@
             >
               搜索歌单添加
             </v-btn>
-            <v-btn variant="text" prepend-icon="mdi-refresh" @click="refreshPlaylistSize">
-              刷新数量
+            <v-btn
+              variant="text"
+              prepend-icon="mdi-sync"
+              :disabled="!playlistInfo?.sources.length"
+              @click="syncNow"
+            >
+              立即同步
+            </v-btn>
+            <v-btn variant="text" prepend-icon="mdi-refresh" @click="refreshPlaylistInfo">
+              刷新
             </v-btn>
             <v-btn
               variant="text"
@@ -213,7 +260,7 @@ const emit = defineEmits<{
 
 const houseStore = useHouseStore()
 const socketStore = useSocketStore()
-const { send } = useSocket()
+const { send, defaultPlaylistInfo, syncDefaultPlaylist, removeDefaultPlaylistSource } = useSocket()
 const toast = useToast()
 
 /**
@@ -234,6 +281,8 @@ const openSongList = ref(false)
 const confirmDestroy = ref(false)
 
 const defaultPlaylistSize = computed(() => houseStore.defaultPlaylistSize)
+/** 默认歌单的同步源、上次同步结果、本轮进度（由 DEFAULT_PLAYLIST_INFO 消息更新） */
+const playlistInfo = computed(() => houseStore.defaultPlaylistInfo)
 
 const form = ref({
   name: '',
@@ -282,7 +331,7 @@ watch(authed, (ok) => {
 
 function loadHouse() {
   send('/house/info', {})
-  refreshPlaylistSize()
+  refreshPlaylistInfo()
 }
 
 function verify(cached?: string) {
@@ -315,8 +364,35 @@ function save() {
   emit('update:modelValue', false)
 }
 
-function refreshPlaylistSize() {
+function refreshPlaylistInfo() {
   send('/music/playlistSize', '')
+  defaultPlaylistInfo()
+}
+
+/** 同步源显示成「网易歌单 123456」这种可读形式 */
+function sourceLabel(source: string) {
+  const idx = source.indexOf(':')
+  if (idx <= 0) return source
+  const type = source.substring(0, idx)
+  const id = source.substring(idx + 1)
+  return type === 'qq' ? `QQ 歌单 ${id}` : `网易歌单 ${id}`
+}
+
+function formatSyncTime(ts?: number | null) {
+  if (!ts) return '尚未同步'
+  return new Date(ts).toLocaleString()
+}
+
+function syncNow() {
+  syncDefaultPlaylist()
+  toast.info('正在同步默认歌单…')
+  setTimeout(refreshPlaylistInfo, 3000)
+}
+
+function removeSource(source: string) {
+  removeDefaultPlaylistSource(source)
+  toast.info(`已取消同步 ${sourceLabel(source)}`)
+  setTimeout(refreshPlaylistInfo, 1500)
 }
 
 function addPlaylist() {
@@ -328,7 +404,7 @@ function addPlaylist() {
   send('/music/setDefaultPlaylist', { id, source: playlistSource.value })
   playlistId.value = ''
   // 后端加歌是异步的，稍等一下再问数量，否则拿到的还是旧值
-  setTimeout(refreshPlaylistSize, 1500)
+  setTimeout(refreshPlaylistInfo, 2000)
 }
 
 function onPickSongList(row: SongList) {
@@ -340,12 +416,12 @@ function onPickSongList(row: SongList) {
   }
   send('/music/setDefaultPlaylist', { id, source: playlistSource.value })
   toast.info(`正在把歌单「${row.name}」加入默认列表…`)
-  setTimeout(refreshPlaylistSize, 1500)
+  setTimeout(refreshPlaylistInfo, 2000)
 }
 
 function clearPlaylist() {
   send('/music/clearDefaultPlayList', '')
-  setTimeout(refreshPlaylistSize, 1200)
+  setTimeout(refreshPlaylistInfo, 1200)
 }
 
 function destroy() {

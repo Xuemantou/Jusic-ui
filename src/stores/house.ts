@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import type { House, HouseForm } from '@/types/house'
+import type { DefaultPlaylistInfo, House, HouseForm } from '@/types/house'
 
 /**
  * 房间状态（对齐旧 Music.vue 中与房间相关的 data）
@@ -44,6 +44,8 @@ export const useHouseStore = defineStore('house', () => {
   })
   /** 当前房间的默认点歌列表歌曲数（管理面板显示；由 DEFAULT_PLAYLIST 消息更新） */
   const defaultPlaylistSize = ref(0)
+  /** 默认歌单同步信息（同步源 / 上次同步 / 本轮进度；由 DEFAULT_PLAYLIST_INFO 消息更新） */
+  const defaultPlaylistInfo = ref<DefaultPlaylistInfo | null>(null)
   /** 当前房间的完整信息（管理面板回填表单；由 HOUSE_INFO 消息更新） */
   const houseInfo = ref<House | null>(null)
   /**
@@ -68,6 +70,9 @@ export const useHouseStore = defineStore('house', () => {
   function setDefaultPlaylistSize(value: number) {
     defaultPlaylistSize.value = Number.isFinite(value) ? value : 0
   }
+  function setDefaultPlaylistInfo(value: DefaultPlaylistInfo | null) {
+    defaultPlaylistInfo.value = value
+  }
   function setHouseInfo(value: House | null) {
     houseInfo.value = value
   }
@@ -89,12 +94,14 @@ export const useHouseStore = defineStore('house', () => {
     house,
     homeHouse,
     defaultPlaylistSize,
+    defaultPlaylistInfo,
     houseInfo,
     adminPwdCache,
     setHouses,
     setHomeHouses,
     setMusichouse,
     setDefaultPlaylistSize,
+    setDefaultPlaylistInfo,
     setHouseInfo,
     setAdminPwdCache,
   }

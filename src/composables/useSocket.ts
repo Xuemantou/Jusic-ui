@@ -10,6 +10,7 @@ import { usePlayerStore } from '@/stores/player'
 import { useChatStore } from '@/stores/chat'
 import { useSearchStore } from '@/stores/search'
 import { useHouseStore } from '@/stores/house'
+import type { DefaultPlaylistInfo } from '@/types/house'
 import { useToast } from '@/composables/useToast'
 
 /**
@@ -245,6 +246,21 @@ export function useSocket() {
   /** 投票切歌 */
   function musicSkipVote() {
     send('/music/skip/vote')
+  }
+
+  /** 拉取默认歌单同步信息（同步源 / 上次同步 / 本轮进度） */
+  function defaultPlaylistInfo() {
+    send('/music/defaultPlaylistInfo', '')
+  }
+
+  /** 立即同步默认歌单（不等定时任务） */
+  function syncDefaultPlaylist() {
+    send('/music/syncDefaultPlaylist', '')
+  }
+
+  /** 取消一个同步源，并把该源贡献的歌曲移出默认歌单 */
+  function removeDefaultPlaylistSource(source: string) {
+    send('/music/removeDefaultPlaylistSource', { id: source })
   }
 
   /** 解析并发送聊天指令 */
@@ -575,6 +591,10 @@ export function useSocket() {
         houseStore.setDefaultPlaylistSize(Number(msg.data ?? 0))
         break
       }
+      case MessageType.DEFAULT_PLAYLIST_INFO: {
+        houseStore.setDefaultPlaylistInfo((msg.data as DefaultPlaylistInfo) ?? null)
+        break
+      }
       case MessageType.ENTER_HOUSE_START:
       case MessageType.ADD_HOUSE_START: {
         if (Number(msg.code) === SUCCESS_CODE) playerStore.setPick([])
@@ -694,6 +714,9 @@ export function useSocket() {
     send,
     settingName,
     musicSkipVote,
+    defaultPlaylistInfo,
+    syncDefaultPlaylist,
+    removeDefaultPlaylistSource,
     sendHandler,
     getSocketClient: () => sockJS,
     getStompClient: () => stompClient,
