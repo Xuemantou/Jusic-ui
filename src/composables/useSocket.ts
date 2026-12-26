@@ -43,7 +43,7 @@ const cleanedUrlCache = new Map<string, { url: string; time: number }>()
 let closeClock: ReturnType<typeof setTimeout> | null = null
 let onCloseHook: (() => void) | null = null
 
-/** 断线重连控制：最多尝试 5 次，间隔指数退避，避免服务不可达时自激循环 */
+/** 断线重连控制：最多尝试 5 次，间隔逐次增加，避免服务不可达时自激循环 */
 const RECONNECT_MAX = 5
 let reconnectAttempt = 0
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
@@ -58,87 +58,65 @@ export function useSocket() {
   const houseStore = useHouseStore()
   const toast = useToast()
 
-  /** 建立连接 */
-  function connect(houseId: string, housePwd: string, connectType: string) {
-    // 复用一条连接：换房 / 重复调用时先断旧连接，避免多个 socket 与重复订阅
-    if (stompClient) disconnect()
-    if (reconnectTimer) {
-      clearTimeout(reconnectTimer)
-      reconnectTimer = null
-    }
-    // 主动关闭的是「旧」socket；旧 socket 的 onclose 是异步派发的，
-    // 靠 manualClose 区分不了（见 onclose 里的 socket === sockJS 校验），这里必须复位
-    manualClose = false
-    // 注意：这里不能重置 reconnectAttempt —— 自动重连走的就是「onclose → 延时 → connect()」，
-    // 一旦在此归零，退避次数永远累计不到上限，就成了无限重连。
-    // 计数只在连接成功时归零，以及用户手动重连时清空。
-
-    // 换房时清掉上一个房间的播放与状态残留，避免继续播旧歌、列表显示旧房间的点歌
+  function resetRoomState() {
     secondUrl = ''
-    playerStore.setMusic2({})
-    playerStore.setPick([])
-    playerStore.setLyric('')
-    playerStore.setLyrics({})
-    playerStore.setProgress(0)
-    playerStore.setTime('00:00 / 00:00')
+    playerStore.resetPlayback()
     socketStore.setOnline(0)
     socketStore.setRoot(false)
     socketStore.setAdmin(false)
     socketStore.setGood(false)
-
-    const socket = new SockJS(
-      `${baseUrl}/server?houseId=${houseId}&housePwd=${housePwd}&connectType=${connectType}`,
-    )
-    sockJS = socket
-    stompClient = Stomp.over(socket)
-
-    stompClient.connect(
-      {},
-      () => {
-        socketStore.setIsConnected(true)
-        reconnectAttempt = 0
-
-        // 拦截底层 onmessage，自行解析服务端推送的"伪 STOMP 帧"
-        const afterOnMessage = socket.onmessage
-        socket.onmessage = (message: MessageEvent) => {
-          if (socket === sockJS) messageHandler(message)
-          if (afterOnMessage) afterOnMessage.call(socket, message)
-        }
-
-        // 拦截 onclose，断线有限重试（指数退避）
-        const afterOnclose = socket.onclose
-        socket.onclose = (e: CloseEvent) => {
-          // 只处理「当前活跃连接」的事件。
-          // 被 connect() 主动关掉的旧 socket 也会异步派发 onclose（sockjs-client 在 _close() 里 setTimeout 派发），
-          // 不区分就会在新连接刚建立后触发一次多余重连（掐断新连接 + 误报「网络异常」）。
-          // 注意：不能用 e.target 判断 —— SockJS 用的是自研 EventTarget，事件对象没有 target 属性。
-          if (e.type === 'close' && socket === sockJS) {
-            socketStore.setIsConnected(false)
-            scheduleReconnect()
-          }
-          if (afterOnclose) afterOnclose.call(socket, e)
-        }
-
-        // 恢复昵称
-        const userName = window.localStorage.getItem('USER_NAME')
-        if (userName) settingName(userName)
-
-        subscribe()
-      },
-      () => {
-        // 连接失败回调
-        socketStore.setIsConnected(false)
-        scheduleReconnect()
-      },
-    )
-
-    socketStore.setSocketClient(sockJS)
-    socketStore.setStompClient(stompClient)
+    houseStore.setHouseInfo(null)
+    houseStore.setDefaultPlaylistInfo(null)
+    houseStore.setDefaultPlaylistSize(0)
   }
 
-  /** 断线重连：有限次数 + 指数退避；用尽后提示用户手动重连，不再无限建连 */
+  function connect(houseId: string, housePwd: string, connectType: string) {
+    reconnectAttempt = 0
+    openSocket(houseId, housePwd, connectType)
+  }
+
+  function openSocket(houseId: string, housePwd: string, connectType: string) {
+    disconnect()
+    manualClose = false
+    const query = new URLSearchParams({ houseId, housePwd, connectType })
+    const socket = new SockJS(`${baseUrl}/server?${query}`)
+    const client = Stomp.over(() => socket)
+    sockJS = socket
+    stompClient = client
+    // SockJS 实例关闭后不可复用，统一由下面的有限重试创建新连接。
+    client.reconnectDelay = 0
+    client.connectionTimeout = 15000
+    client.debug = () => {}
+    let failed = false
+    const lost = () => {
+      if (failed || socket !== sockJS) return
+      failed = true
+      socketStore.setIsConnected(false)
+      scheduleReconnect()
+    }
+    // 包括 STOMP 握手成功前就断开的情况。
+    client.onWebSocketClose = lost
+    client.connect({}, () => {
+      if (failed || socket !== sockJS) return
+      socketStore.setIsConnected(true)
+      reconnectAttempt = 0
+      const afterOnMessage = socket.onmessage
+      socket.onmessage = (message: MessageEvent) => {
+        if (!failed && socket === sockJS) messageHandler(message)
+        afterOnMessage?.call(socket, message)
+      }
+      const userName = window.localStorage.getItem('USER_NAME')
+      if (userName) settingName(userName)
+      subscribe()
+    }, lost)
+
+    socketStore.setSocketClient(socket)
+    socketStore.setStompClient(client)
+  }
+
+  /** 断线重连：有限次数 + 递增间隔；用尽后提示用户手动重连，不再无限建连 */
   function scheduleReconnect() {
-    if (manualClose || socketStore.isConnected) return
+    if (manualClose || socketStore.isConnected || reconnectTimer) return
     if (reconnectAttempt >= RECONNECT_MAX) {
       chatStore.pushData({
         type: 'notice',
@@ -153,38 +131,30 @@ export function useSocket() {
       toast.error('网络异常, 请尝试重新连接服务器!')
     }
     const delay = 444 * reconnectAttempt
-    if (reconnectTimer) clearTimeout(reconnectTimer)
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null
       if (!socketStore.isConnected) {
-        connect(houseStore.houseId, houseStore.housePwd, houseStore.connectType)
+        openSocket(houseStore.houseId, houseStore.housePwd, houseStore.connectType)
       }
     }, delay)
   }
 
   /** 用户手动重连（清空重试计数后立即发起） */
   function reconnect() {
-    reconnectAttempt = 0
-    if (reconnectTimer) {
-      clearTimeout(reconnectTimer)
-      reconnectTimer = null
-    }
     connect(houseStore.houseId, houseStore.housePwd, houseStore.connectType)
   }
 
-  /** 断开连接（主动断开不触发自动重连） */
   function disconnect() {
     manualClose = true
-    if (reconnectTimer) {
-      clearTimeout(reconnectTimer)
-      reconnectTimer = null
-    }
-    // 不重置 reconnectAttempt：connect() 内部也会先 disconnect()，
-    // 在这里归零会让自动重连的退避计数永远回到 0（即无限重连）
-    if (stompClient) stompClient.disconnect()
-    if (sockJS) sockJS.close()
+    if (reconnectTimer) clearTimeout(reconnectTimer)
+    reconnectTimer = null
+    const oldClient = stompClient
+    const oldSocket = sockJS
     sockJS = null
     stompClient = null
+    oldClient?.disconnect()
+    oldSocket?.close()
+    resetRoomState()
     socketStore.setIsConnected(false)
     socketStore.setSocketClient(null)
     socketStore.setStompClient(null)
@@ -208,6 +178,7 @@ export function useSocket() {
     closeClock = null
     if (minutes !== 0) {
       closeClock = setTimeout(() => {
+        closeClock = null
         disconnect()
         onCloseHook?.()
       }, minutes * 60 * 1000)
@@ -234,8 +205,17 @@ export function useSocket() {
 
   /** 发送 STOMP 消息 */
   function send(destination: string, body?: unknown) {
-    if (!stompClient) return
-    stompClient.send(destination, {}, body ? JSON.stringify(body) : '')
+    if (!stompClient?.connected || !socketStore.isConnected) {
+      toast.error('连接尚未就绪，请稍后重试')
+      return false
+    }
+    try {
+      stompClient.send(destination, {}, body ? JSON.stringify(body) : '')
+      return true
+    } catch {
+      toast.error('消息发送失败，请稍后重试')
+      return false
+    }
   }
 
   /** 设置昵称 */
@@ -245,7 +225,7 @@ export function useSocket() {
 
   /** 投票切歌 */
   function musicSkipVote() {
-    send('/music/skip/vote')
+    return send('/music/skip/vote')
   }
 
   /** 拉取默认歌单同步信息（同步源 / 上次同步 / 本轮进度） */
@@ -511,9 +491,8 @@ export function useSocket() {
       }
       case MessageType.MUSIC: {
         playerStore.setLyric('')
-        if (msg.data) {
-          let url = cleanMusicUrl(msg.data.url)
-          msg.data.url = url
+        if (msg.data && typeof msg.data === 'object') {
+          msg.data.url = cleanMusicUrl(msg.data.url)
           playerStore.setMusic(msg.data)
           document.title = msg.data.name
           if (!msg.data.lyric) {
@@ -597,7 +576,10 @@ export function useSocket() {
       }
       case MessageType.ENTER_HOUSE_START:
       case MessageType.ADD_HOUSE_START: {
-        if (Number(msg.code) === SUCCESS_CODE) playerStore.setPick([])
+        if (Number(msg.code) === SUCCESS_CODE) {
+          resetRoomState()
+          houseStore.setAdminPwdCache('')
+        }
         break
       }
       case MessageType.ENTER_HOUSE: {
@@ -648,7 +630,7 @@ export function useSocket() {
 
   /** 音乐 URL 清洗（对齐旧代码，处理网易的地址） */
   function cleanMusicUrl(url: string): string {
-    if (!url) return url
+    if (typeof url !== 'string' || !url) return ''
     // 同一原始地址在短时间内复用同一结果：保证「预加载的那一份」就是「即将播放的那一份」
     const hit = cleanedUrlCache.get(url)
     if (hit && Date.now() - hit.time < URL_CACHE_TTL) return hit.url

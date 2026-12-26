@@ -18,13 +18,13 @@
             density="compact"
             hide-details
             class="mr-2"
-            @keydown.enter="search"
+            @keydown.enter="search(1)"
           />
           <v-btn-toggle v-model="source" mandatory color="primary" variant="outlined" divided>
             <v-btn value="wy" size="small">网易</v-btn>
             <v-btn value="qq" size="small">QQ</v-btn>
           </v-btn-toggle>
-          <v-btn icon color="primary" class="ml-2" @click="search">
+          <v-btn icon color="primary" class="ml-2" @click="search(1)">
             <v-icon>mdi-magnify</v-icon>
           </v-btn>
         </div>
@@ -67,7 +67,7 @@
 
         <v-pagination
           v-if="searchCount > pageSize"
-          v-model="current"
+          :model-value="current"
           :length="Math.ceil(searchCount / pageSize)"
           class="mt-2"
           @update:model-value="search"
@@ -78,7 +78,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useSearchStore } from '@/stores/search'
 import { useSocket } from '@/composables/useSocket'
 import { useToast } from '@/composables/useToast'
@@ -97,8 +97,8 @@ const searchStore = useSearchStore()
 const toast = useToast()
 const { send } = useSocket()
 
-const source = ref('wy')
-const current = ref(1)
+const source = defineModel<string>('source', { default: 'wy' })
+const current = defineModel<number>('page', { default: 1 })
 const pageSize = 10
 
 const keyword = computed({
@@ -108,25 +108,26 @@ const keyword = computed({
 const searchData = computed(() => searchStore.data)
 const searchCount = computed(() => searchStore.count)
 
-function search() {
+function search(page: number) {
+  current.value = page
   send('/music/search', {
     name: keyword.value.trim(),
     sendTime: Date.now(),
     source: source.value,
-    pageIndex: current.value,
+    pageIndex: page,
     pageSize,
   })
 }
 
 function pickMusic(row: Music) {
-  send('/music/pick', {
+  const sent = send('/music/pick', {
     name: row.name,
     id: row.id,
     source: source.value,
     quality: '320k',
     sendTime: Date.now(),
   })
-  toast.success(`[${row.id}]${row.name} - 已发送点歌请求`)
+  if (sent) toast.success(`[${row.id}]${row.name} - 已发送点歌请求`)
 }
 
 function showPickButton(row: Music) {

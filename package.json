@@ -8,6 +8,7 @@
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "verify:theme": "esbuild scripts/verify-theme.ts --bundle --format=esm --platform=node --outfile=node_modules/.cache/theme-check.mjs --log-level=error && node node_modules/.cache/theme-check.mjs",
+    "verify:music": "esbuild scripts/verify-music.ts --bundle --format=cjs --platform=node --define:import.meta.env={} --alias:sockjs-client=./scripts/mock-sockjs.ts --outfile=node_modules/.cache/music-check.cjs --log-level=error && node node_modules/.cache/music-check.cjs",
     "verify:icons": "node scripts/verify-icons.mjs",
     "verify:bililive": "esbuild scripts/verify-bililive.ts --bundle --format=esm --platform=node --outfile=node_modules/.cache/bililive-check.mjs --log-level=error && node node_modules/.cache/bililive-check.mjs"
   },

@@ -75,7 +75,7 @@ const emit = defineEmits<{
 const searchStore = useSearchStore()
 const { send } = useSocket()
 
-const source = ref('wy')
+const source = defineModel<string>('source', { default: 'wy' })
 const current = ref(1)
 const pageSize = 10
 

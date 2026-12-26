@@ -10,9 +10,10 @@ export const usePlayerStore = defineStore('player', () => {
   const music = ref<Music>({} as Music)
   const lyrics = ref<Record<number, string>>({})
   const lyric = ref('')
-  const volume = ref<number>(
-    localStorage.getItem('VOLUME') ? Number(localStorage.getItem('VOLUME')) : 10,
-  )
+  function normalizeVolume(value: number) {
+    return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 10
+  }
+  const volume = ref(normalizeVolume(Number(localStorage.getItem('VOLUME') ?? 10)))
   /** 用户自己设定的音量偏好：只在用户拖动滑块时更新，服务端下发的音量不会覆盖它 */
   const localVolume = ref<number>(volume.value)
   const progress = ref(0)
@@ -43,13 +44,13 @@ export const usePlayerStore = defineStore('player', () => {
   }
   /** 应用音量（服务端推送或用户操作），不写本地偏好 */
   function setVolume(value: number) {
-    volume.value = value
+    volume.value = normalizeVolume(value)
   }
   /** 用户主动调整：同时持久化为本地偏好 */
   function setLocalVolume(value: number) {
-    volume.value = value
-    localVolume.value = value
-    window.localStorage.setItem('VOLUME', String(value))
+    volume.value = normalizeVolume(value)
+    localVolume.value = volume.value
+    window.localStorage.setItem('VOLUME', String(volume.value))
   }
   function setProgress(value: number) {
     progress.value = value
@@ -61,7 +62,19 @@ export const usePlayerStore = defineStore('player', () => {
     music2.value = value
   }
 
+  function resetPlayback() {
+    music.value = {} as Music
+    pick.value = []
+    music2.value = {}
+    lyrics.value = {}
+    lyric.value = ''
+    progress.value = 0
+    time.value = '00:00 / 00:00'
+    volume.value = localVolume.value
+  }
+
   return {
+    resetPlayback,
     pick,
     music,
     lyrics,

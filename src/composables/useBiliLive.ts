@@ -59,6 +59,8 @@ let generation = 0
 let switchUsers: Record<number, string> = {}
 /** 自动连接只尝试一次（用户手动断开后不再自己连回来） */
 let autoTried = false
+// 换房或主动断开后，旧请求不能再改动配置、续租或打开连接。
+let roomEpoch = 0
 
 // useSocket / useToast 依赖 Pinia，只能在 setup 里取，取到后存下来给模块级回调用
 type SendFn = (destination: string, body?: unknown) => void
@@ -78,11 +80,12 @@ const isHolder = computed(() => leaseHolder.value === holderId())
 
 // ---------------- 后端接口 ----------------
 async function loadConfig(): Promise<void> {
+  const epoch = roomEpoch
   try {
     const response = await fetch(`${baseUrl}/bili/room/${useHouseStore().houseId}`)
     if (!response.ok) return
     const text = await response.json()
-    if (text.code !== '20000') return
+    if (epoch !== roomEpoch || text.code !== '20000') return
     roomId.value = text.data.roomId ?? ''
     autoConnect.value = text.data.autoConnect === true
     switchLimit.value = text.data.switchLimit ?? 3
@@ -117,8 +120,7 @@ async function saveConfig(adminPwd: string): Promise<boolean> {
   }
 }
 
-async function postLease(method: 'POST' | 'DELETE'): Promise<any> {
-  const house = useHouseStore().houseId
+async function postLease(method: 'POST' | 'DELETE', house = useHouseStore().houseId): Promise<any> {
   const url =
     method === 'POST'
       ? `${baseUrl}/bili/lease/${house}`
@@ -138,7 +140,13 @@ async function postLease(method: 'POST' | 'DELETE'): Promise<any> {
 
 /** 抢或续租约；返回是否持有连接权 */
 async function takeLease(): Promise<boolean> {
-  const text = await postLease('POST')
+  const epoch = roomEpoch
+  const house = useHouseStore().houseId
+  const text = await postLease('POST', house)
+  if (epoch !== roomEpoch) {
+    if (text?.code === '20000' && house !== useHouseStore().houseId) void postLease('DELETE', house)
+    return false
+  }
   if (text?.code === '20000') {
     leaseHolder.value = holderId()
     return true
@@ -157,8 +165,10 @@ function stopLeaseRenew() {
 /** 连接期间定时续期；发现租约已被别人拿走就让出连接 */
 function startLeaseRenew() {
   stopLeaseRenew()
+  const epoch = roomEpoch
   leaseTimer = setInterval(async () => {
     const text = await postLease('POST')
+    if (epoch !== roomEpoch) return
     if (text?.code === '20000') return
     stopLeaseRenew()
     toastFn?.error('直播间连接已被其他窗口接管')
@@ -166,9 +176,9 @@ function startLeaseRenew() {
   }, LEASE_RENEW_MS)
 }
 
-async function releaseLease() {
+function releaseLease(house: string) {
   stopLeaseRenew()
-  await postLease('DELETE')
+  if (isHolder.value) void postLease('DELETE', house)
   leaseHolder.value = null
 }
 
@@ -253,6 +263,7 @@ function closeSocket() {
 }
 
 async function connect(isReconnect = false): Promise<void> {
+  const epoch = roomEpoch
   manualClose = false
   // 取消待执行的重连：否则它会在新连接刚建立后，又把新连接当成旧连接掐掉
   if (reconnectTimer) {
@@ -274,18 +285,21 @@ async function connect(isReconnect = false): Promise<void> {
   }
 
   const realRoom = await getRoomId(room)
+  if (epoch !== roomEpoch) return
   if (!realRoom?.room_id) {
     toastFn?.error('获取直播间信息失败，请检查房间号')
     if (isReconnect) scheduleReconnect('获取直播间信息失败')
     return
   }
   const realData = await getWebSocketHost(realRoom.room_id)
+  if (epoch !== roomEpoch) return
   if (!realData?.host_server_list?.length) {
     toastFn?.error('获取弹幕服务器失败，请稍后重试')
     if (isReconnect) scheduleReconnect('获取弹幕服务器失败')
     return
   }
   const buvid = await getBuvid()
+  if (epoch !== roomEpoch) return
   openSocket(realRoom, realData, buvid)
 }
 
@@ -424,32 +438,40 @@ function onMessageReply(data: any) {
 
 /** 断开并释放租约，让别的窗口能立刻接管 */
 function disconnect() {
+  stopRoom(useHouseStore().houseId)
+}
+
+function stopRoom(house: string) {
+  roomEpoch++
   manualClose = true
   if (reconnectTimer) {
     clearTimeout(reconnectTimer)
     reconnectTimer = null
   }
   closeSocket()
-  void releaseLease()
+  releaseLease(house)
 }
 
 /** 用户在面板里点「连接直播间」：先抢租约，成功才建连接 */
 async function connectByUser(adminPwd?: string): Promise<void> {
   if (busy.value) return
+  const epoch = roomEpoch
   busy.value = true
   try {
     if (adminPwd) {
       const saved = await saveConfig(adminPwd)
-      if (!saved) return
+      if (!saved || epoch !== roomEpoch) return
     }
-    if (!(await takeLease())) {
+    const acquired = await takeLease()
+    if (epoch !== roomEpoch) return
+    if (!acquired) {
       toastFn?.error('已有其他窗口在连接该直播间，请先在那里断开')
       return
     }
     startLeaseRenew()
     await connect()
   } finally {
-    busy.value = false
+    if (epoch === roomEpoch) busy.value = false
   }
 }
 
@@ -460,11 +482,13 @@ async function connectByUser(adminPwd?: string): Promise<void> {
 async function autoConnectIfNeeded(): Promise<void> {
   if (autoTried) return
   autoTried = true
+  const epoch = roomEpoch
   await loadConfig()
+  if (epoch !== roomEpoch || busy.value) return
   if (!autoConnect.value || !roomId.value) {
     return
   }
-  if (!(await takeLease())) {
+  if (!(await takeLease()) || epoch !== roomEpoch) {
     // 别的窗口已经在连了，这里什么都不做，等它断开后重新进房即可
     return
   }
@@ -472,8 +496,16 @@ async function autoConnectIfNeeded(): Promise<void> {
   await connect()
 }
 
-function resetAutoTried() {
+function leaveRoom(house: string) {
+  stopRoom(house)
   autoTried = false
+  roomId.value = ''
+  switchLimit.value = 3
+  autoConnect.value = false
+  switchUsers = {}
+  lastDanmaku.value = ''
+  danmakuCount.value = 0
+  busy.value = false
 }
 
 export function useBiliLive() {
@@ -496,7 +528,7 @@ export function useBiliLive() {
     connectByUser,
     disconnect,
     autoConnectIfNeeded,
-    resetAutoTried,
+    leaveRoom,
     /** 换歌时清空投票记录 */
     onSongChanged() {
       switchUsers = {}
